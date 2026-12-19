@@ -1,0 +1,34 @@
+{
+  "name": "kytice-typographic-lily",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Kytice - three luminous 3D lilies in a brown flowerpot with green leaves, built entirely from thousands of love notes in 120 languages and woven together by flocks of birds.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/cormorant-garamond": "^5.3.1",
+    "@fontsource/manrope": "^5.2.7",
+    "@fontsource/noto-serif-jp": "^5.3.2",
+    "@fontsource/noto-serif-kr": "^5.3.2",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@react-three/postprocessing": "^3.2.2",
+    "postprocessing": "^6.39.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "playwright-core": "^1.58.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0"
+  }
+}

@@ -1,0 +1,17 @@
+# zavislosti a build Kytice
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# samostatny web Born of Stone a jeho pracovni soubory - nepatri do repa Kytice
+born-of-stone/
+born-of-stone-prace/
+
+# lokalni screenshoty a systémové soubory
+shots/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
