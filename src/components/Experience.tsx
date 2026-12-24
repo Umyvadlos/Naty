@@ -14,13 +14,16 @@ import {
 } from '../three/layout';
 import { smoothstep } from '../three/petals';
 import { wordFragmentShader, wordVertexShader } from '../three/shaders';
+import type { SpeciesId } from '../three/species';
 import { CameraRig, type CameraApi } from './CameraRig';
 import { Pollen } from './Pollen';
 import { Post } from './Post';
-import type { ViewMode } from '../types';
+import type { FlightMode, ViewMode } from '../types';
 
 interface ExperienceProps {
   atlas: WordAtlas;
+  speciesId: SpeciesId;
+  flightMode: FlightMode;
   replayToken: number;
   viewMode: ViewMode;
   onStats: (stats: FlowerStats) => void;
@@ -153,17 +156,29 @@ function readInitialOffset() {
   return Number.isFinite(value) ? Math.min(60, Math.max(0, value)) : 0;
 }
 
-export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicChange }: ExperienceProps) {
+export function Experience({
+  atlas,
+  speciesId,
+  flightMode,
+  replayToken,
+  viewMode,
+  onStats,
+  onCinematicChange,
+}: ExperienceProps) {
   const { size } = useThree();
-  const layout = useMemo(() => getSceneLayout(size.width, size.height), [size.width, size.height]);
-  const placements = useMemo(() => getFlowerPlacements(layout), [layout]);
-  const bouquet = useMemo(() => buildBouquet(atlas), [atlas]);
+  const layout = useMemo(
+    () => getSceneLayout(size.width, size.height, speciesId),
+    [size.width, size.height, speciesId],
+  );
+  const placements = useMemo(() => getFlowerPlacements(layout, speciesId), [layout, speciesId]);
+  const bouquet = useMemo(() => buildBouquet(atlas, speciesId), [atlas, speciesId]);
   const initialOffset = useMemo(readInitialOffset, []);
   const skipIntro = initialOffset >= 7.8;
   const startRef = useRef(performance.now() - initialOffset * 1000);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const cameraApiRef = useRef<CameraApi | null>(null);
   const lastReplayRef = useRef(replayToken);
+  const lastSpeciesRef = useRef(speciesId);
 
   const material = useMemo(
     () =>
@@ -174,6 +189,7 @@ export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicC
           uAssemble: { value: 0 },
           uEmergeTime: { value: -1 },
           uDetachLive: { value: 0 },
+          uStars: { value: flightMode === 'stars' ? 1 : 0 },
         },
         vertexShader: wordVertexShader,
         fragmentShader: wordFragmentShader,
@@ -191,6 +207,10 @@ export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicC
     onStats(bouquet.stats);
   }, [bouquet, onStats]);
 
+  useEffect(() => {
+    material.uniforms.uStars.value = flightMode === 'stars' ? 1 : 0;
+  }, [flightMode, material]);
+
   // Replay: wind the whole timeline back to zero. The CameraRig watches replayToken too.
   useEffect(() => {
     if (replayToken === lastReplayRef.current) return;
@@ -203,12 +223,26 @@ export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicC
     u.uDetachLive.value = 0;
   }, [replayToken, material]);
 
+  // Switching flower: the freshly chosen bloom is already fully woven, so it
+  // appears complete while the camera glides over to its framing. Replay brings
+  // the flock choreography for this flower back any time.
+  useEffect(() => {
+    if (lastSpeciesRef.current === speciesId) return;
+    lastSpeciesRef.current = speciesId;
+    startRef.current = performance.now() - 10_700;
+    const u = material.uniforms;
+    u.uTime.value = 10.7;
+    u.uAssemble.value = 1;
+    u.uEmergeTime.value = 10.5;
+    u.uDetachLive.value = 1;
+  }, [speciesId, material]);
+
   useFrame(() => {
     const elapsed = (performance.now() - startRef.current) / 1000;
     const u = material.uniforms;
     u.uTime.value = elapsed;
     u.uEmergeTime.value = elapsed - 0.2;
-    // Birds appear, circle, and sweep into the three blooms over ~6 seconds.
+    // Birds or stars appear, circle, and sweep into the blooms over ~6 seconds.
     u.uAssemble.value = clamp01((elapsed - 1.1) / 6.2);
     u.uDetachLive.value = smoothstep(8.0, 9.6, elapsed);
   });
@@ -218,6 +252,7 @@ export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicC
       <CameraRig
         controlsRef={controlsRef}
         layout={layout}
+        speciesId={speciesId}
         replayToken={replayToken}
         viewMode={viewMode}
         skipIntro={skipIntro}
@@ -239,13 +274,14 @@ export function Experience({ atlas, replayToken, viewMode, onStats, onCinematicC
         maxPolarAngle={layout.maxPolarAngle}
       />
       <FlowerMeshes
+        key={speciesId}
         bouquet={bouquet}
         material={material}
         placements={placements}
         startRef={startRef}
         replayToken={replayToken}
       />
-      {/* The pot and its leaves sit upright beneath the three lilies. */}
+      {/* The pot and its leaves sit upright beneath the blooms. */}
       <group position={layout.flowerPosition} scale={layout.flowerScale}>
         <mesh geometry={bouquet.arrangementGeometry} material={material} frustumCulled={false} />
       </group>

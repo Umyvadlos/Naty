@@ -11,6 +11,7 @@ export interface CameraApi {
 interface CameraRigProps {
   controlsRef: RefObject<OrbitControlsImpl | null>;
   layout: SceneLayout;
+  speciesId: string;
   replayToken: number;
   viewMode: 'hero' | 'macro';
   skipIntro: boolean;
@@ -38,6 +39,7 @@ const vec = (v: Vec3) => new THREE.Vector3(v[0], v[1], v[2]);
 export function CameraRig({
   controlsRef,
   layout,
+  speciesId,
   replayToken,
   viewMode,
   skipIntro,
@@ -53,6 +55,7 @@ export function CameraRig({
   const prevLayoutModeRef = useRef(layout.mode);
   const targetTmp = useRef(new THREE.Vector3());
   const lastReplayRef = useRef(replayToken);
+  const prevSpeciesRef = useRef(speciesId);
   const initializedRef = useRef(false);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
@@ -199,6 +202,28 @@ export function CameraRig({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replayToken]);
+
+  // Switching flower gently glides the camera to the new species' hero framing.
+  useEffect(() => {
+    if (prevSpeciesRef.current === speciesId) return;
+    prevSpeciesRef.current = speciesId;
+    const controls = controlsRef.current;
+    if (!controls || !initializedRef.current) return;
+    transitionRef.current = null;
+    modeRef.current = 'free';
+    setCinematic(false);
+    const lay = layoutRef.current;
+    const macro = viewModeRef.current === 'macro';
+    startTransition(
+      'morph',
+      camera.position.clone(),
+      controls.target.clone(),
+      vec(macro ? lay.macroPosition : lay.heroPosition),
+      vec(macro ? lay.macroTarget : lay.heroTarget),
+      1.65,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speciesId]);
 
   useFrame(() => {
     const transition = transitionRef.current;

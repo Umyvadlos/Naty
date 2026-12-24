@@ -2,6 +2,15 @@ import * as THREE from 'three';
 
 export type PetalLayout = 'veins' | 'rows';
 
+/** A point of the petal's centre line in the flower's radial–vertical plane. */
+export interface ControlPoint {
+  r: number;
+  y: number;
+}
+
+/** Outline families: lily tepal, narrow spider-lily strap, recurved tiger tepal, ruffled peony petal. */
+export type PetalOutline = 'lily' | 'strap' | 'tiger' | 'rounded';
+
 export interface PetalSpec {
   id: string;
   kind: 'outer' | 'inner';
@@ -16,6 +25,12 @@ export interface PetalSpec {
   bend: number;
   /** Lifts the tip of the petal; higher values make a more open, recurved lily. */
   reflex: number;
+  /** Optional explicit centre line (already scaled to the flower). */
+  curve?: [ControlPoint, ControlPoint, ControlPoint, ControlPoint];
+  /** Width silhouette; defaults to the classic lily tepal. */
+  outline?: PetalOutline;
+  /** Alternating 0/1 column stagger for the vein layout. */
+  stagger?: number;
 }
 
 export interface SurfaceFrame {
@@ -33,11 +48,6 @@ export function smoothstep(edge0: number, edge1: number, x: number) {
 function cubic(p0: number, p1: number, p2: number, p3: number, t: number) {
   const inv = 1 - t;
   return inv * inv * inv * p0 + 3 * inv * inv * t * p1 + 3 * inv * t * t * p2 + t * t * t * p3;
-}
-
-interface ControlPoint {
-  r: number;
-  y: number;
 }
 
 /**
@@ -63,7 +73,9 @@ export class PetalSurface {
     // A whisper of asymmetry keeps the bloom from feeling mechanical.
     const wobble = Math.sin(seed * 7.13) * 0.08;
     const wobble2 = Math.cos(seed * 3.71) * 0.07;
-    if (kind === 'outer') {
+    if (spec.curve) {
+      this.curve = spec.curve;
+    } else if (kind === 'outer') {
       this.curve = [
         { r: 0.035, y: 0.02 },
         { r: 0.4 * length + wobble * 0.1, y: 0.86 + wobble2 * 0.5 },
@@ -97,10 +109,35 @@ export class PetalSurface {
   /** Half-width of the tepal at longitudinal parameter s (0 at base, 1 at tip). */
   halfWidth(s: number): number {
     const ss = Math.min(1, Math.max(0, s));
-    const body = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ss, 0.88))), 0.72);
-    const claw = 1 - 0.42 * (1 - smoothstep(0.0, 0.24, ss));
-    const taper = 1 - 0.34 * smoothstep(0.7, 1.0, ss);
-    return this.spec.width * body * claw * taper;
+    switch (this.spec.outline ?? 'lily') {
+      case 'strap': {
+        // Slender, grassy tepal of the spider lily.
+        const body = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ss, 0.78))), 0.62);
+        const claw = 1 - 0.34 * (1 - smoothstep(0.0, 0.2, ss));
+        const taper = 1 - 0.22 * smoothstep(0.72, 1.0, ss);
+        return this.spec.width * body * claw * taper;
+      }
+      case 'tiger': {
+        // Slimmer, more pointed tepal that sweeps back into the Turk's cap.
+        const body = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ss, 0.84))), 0.82);
+        const claw = 1 - 0.38 * (1 - smoothstep(0.0, 0.22, ss));
+        const taper = 1 - 0.42 * smoothstep(0.62, 1.0, ss);
+        return this.spec.width * body * claw * taper;
+      }
+      case 'rounded': {
+        // Broad, ruffled peony petal that keeps its width almost to the tip.
+        const body = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ss, 0.62))), 0.52);
+        const claw = 1 - 0.22 * (1 - smoothstep(0.0, 0.16, ss));
+        const taper = 1 - 0.1 * smoothstep(0.8, 1.0, ss);
+        return this.spec.width * body * claw * taper;
+      }
+      default: {
+        const body = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ss, 0.88))), 0.72);
+        const claw = 1 - 0.42 * (1 - smoothstep(0.0, 0.24, ss));
+        const taper = 1 - 0.34 * smoothstep(0.7, 1.0, ss);
+        return this.spec.width * body * claw * taper;
+      }
+    }
   }
 
   private centerCoordinates(s: number) {

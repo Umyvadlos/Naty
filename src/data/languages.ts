@@ -189,7 +189,7 @@ export const CZECH_INDEX = 0;
 export const CZECH_SHARE = 0.09;
 
 /** Every non-Czech language is guaranteed at least this many appearances. */
-export const MIN_WORDS_PER_LANGUAGE = 4;
+export const MIN_WORDS_PER_LANGUAGE = 16;
 
 export const NON_CZECH_WEIGHT_SUM = LANGUAGES.reduce(
   (sum, language, index) => (index === CZECH_INDEX ? sum : sum + language.weight),

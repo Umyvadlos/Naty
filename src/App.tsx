@@ -3,17 +3,39 @@ import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { buildWordAtlas, type WordAtlas } from './three/atlas';
 import type { FlowerStats } from './three/buildFlower';
+import { getSpecies, isSpeciesId, type SpeciesId } from './three/species';
 import { Experience } from './components/Experience';
-import { Controls, LanguagePanel } from './components/Overlay';
-import type { ViewMode } from './types';
+import { Controls, FlightSwitch, LanguagePanel, SpeciesSwitch } from './components/Overlay';
+import type { FlightMode, ViewMode } from './types';
+
+function readInitialSpecies(): SpeciesId {
+  if (typeof window === 'undefined') return 'lily';
+  const raw = new URLSearchParams(window.location.search).get('flower');
+  return isSpeciesId(raw) ? raw : 'lily';
+}
+
+function readInitialFlight(): FlightMode {
+  if (typeof window === 'undefined') return 'birds';
+  return new URLSearchParams(window.location.search).get('flight') === 'stars' ? 'stars' : 'birds';
+}
 
 export default function App() {
   const [atlas, setAtlas] = useState<WordAtlas | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [stats, setStats] = useState<FlowerStats | null>(null);
+  const [speciesId, setSpeciesId] = useState<SpeciesId>(readInitialSpecies);
+  const [flightMode, setFlightMode] = useState<FlightMode>(readInitialFlight);
   const [viewMode, setViewMode] = useState<ViewMode>('hero');
   const [replayToken, setReplayToken] = useState(0);
   const [cinematic, setCinematic] = useState(false);
+  const species = getSpecies(speciesId);
+
+  // Keep the document title, description and canvas label in step with the flower.
+  useEffect(() => {
+    document.title = species.title;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', species.ariaLabel);
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', species.title);
+  }, [species]);
 
   // Paint the word atlas (and make sure every bundled face is resolved)
   // before the WebGL scene mounts, so the first frame is already perfect.
@@ -52,15 +74,42 @@ export default function App() {
     setViewMode((mode) => (mode === 'hero' ? 'macro' : 'hero'));
   }, []);
 
+  const handleSpeciesChange = useCallback(
+    (next: SpeciesId) => {
+      if (next === speciesId) return;
+      setSpeciesId(next);
+      setViewMode('hero');
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('flower', next);
+        window.history.replaceState(null, '', url);
+      }
+    },
+    [speciesId],
+  );
+
+  const handleFlightChange = useCallback(
+    (next: FlightMode) => {
+      if (next === flightMode) return;
+      setFlightMode(next);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (next === 'stars') url.searchParams.set('flight', 'stars');
+        else url.searchParams.delete('flight');
+        window.history.replaceState(null, '', url);
+      }
+      // Replay so the chosen carriers are immediately shown weaving the bloom.
+      setViewMode('hero');
+      setReplayToken((token) => token + 1);
+    },
+    [flightMode],
+  );
+
   const handleStats = useCallback((next: FlowerStats) => setStats(next), []);
 
   return (
     <main className={`app view-${viewMode} ${atlas ? 'is-loaded' : ''} ${cinematic ? 'is-cinematic' : ''}`}>
-      <div
-        className="canvas-wrap"
-        role="img"
-        aria-label="Three luminous lilies in a brown flowerpot with green leaves, built entirely from love notes in 120 languages"
-      >
+      <div className="canvas-wrap" role="img" aria-label={species.ariaLabel}>
         {atlas && (
           <Canvas
             dpr={[1, 1.5]}
@@ -80,6 +129,8 @@ export default function App() {
             <Suspense fallback={null}>
               <Experience
                 atlas={atlas}
+                speciesId={speciesId}
+                flightMode={flightMode}
                 replayToken={replayToken}
                 viewMode={viewMode}
                 onStats={handleStats}
@@ -93,6 +144,12 @@ export default function App() {
       <div className="ambient-vignette" aria-hidden="true" />
 
       <LanguagePanel stats={stats} />
+      {atlas && (
+        <div className="stage-switch">
+          <SpeciesSwitch speciesId={speciesId} onChange={handleSpeciesChange} />
+          <FlightSwitch flightMode={flightMode} onChange={handleFlightChange} />
+        </div>
+      )}
       {atlas && <Controls viewMode={viewMode} onToggleView={handleToggleView} onReplay={handleReplay} />}
 
       {loadError && (

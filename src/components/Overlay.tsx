@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { CZECH_INDEX, LANGUAGES } from '../data/languages';
 import type { FlowerStats } from '../three/buildFlower';
-import type { ViewMode } from '../types';
+import { SPECIES_LIST, type SpeciesId } from '../three/species';
+import type { FlightMode, ViewMode } from '../types';
 
 const formatNumber = (n: number) => n.toLocaleString('en-US');
 
@@ -31,6 +32,28 @@ function BackIcon() {
   );
 }
 
+function BirdIcon() {
+  return (
+    <svg className="flight-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M1.4 9.7c1.8-.2 3.3-.8 4.6-2 .8-.8 1.5-1.6 1.9-2.6.4 1 1.1 1.8 1.9 2.6 1.3 1.2 2.8 1.8 4.6 2-1.3.3-2.5.3-3.6 0 .4.7.9 1.3 1.6 1.9-1.8-.2-3.2-.9-4.5-2.1-1.3 1.2-2.7 1.9-4.5 2.1.7-.6 1.2-1.2 1.6-1.9-1.1.3-2.3.3-3.6 0Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function StarIcon() {
+  return (
+    <svg className="flight-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.3c.5 3.3 2.3 5.1 5.7 5.7v2c-3.4.6-5.2 2.4-5.7 5.7-.5-3.3-2.3-5.1-5.7-5.7v-2C5.7 6.4 7.5 4.6 8 1.3Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 interface ControlsProps {
   viewMode: ViewMode;
   onToggleView: () => void;
@@ -49,6 +72,75 @@ export function Controls({ viewMode, onToggleView, onReplay }: ControlsProps) {
         <ReplayIcon />
         <span>Replay bloom</span>
       </button>
+    </div>
+  );
+}
+
+interface SpeciesSwitchProps {
+  speciesId: SpeciesId;
+  onChange: (id: SpeciesId) => void;
+}
+
+/** A quiet segmented pill for choosing which flower stands in the pot. */
+export function SpeciesSwitch({ speciesId, onChange }: SpeciesSwitchProps) {
+  return (
+    <nav className="species-switch" aria-label="Choose a flower">
+      {SPECIES_LIST.map((species) => {
+        const active = species.id === speciesId;
+        const style = {
+          '--species-accent': species.accent,
+          '--species-accent-rgb': species.accentRgb,
+        } as CSSProperties;
+        return (
+          <button
+            key={species.id}
+            type="button"
+            className={`species-pill ${active ? 'is-active' : ''}`}
+            style={style}
+            onClick={() => onChange(species.id)}
+            aria-pressed={active}
+            title={`${species.latin} — ${species.blurb}`}
+          >
+            <span className="species-dot" aria-hidden="true" />
+            <span>{species.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+interface FlightSwitchProps {
+  flightMode: FlightMode;
+  onChange: (mode: FlightMode) => void;
+}
+
+const FLIGHT_OPTIONS: { id: FlightMode; label: string; hint: string }[] = [
+  { id: 'birds', label: 'Birds', hint: 'Birds carry the words into the bloom' },
+  { id: 'stars', label: 'Stars', hint: 'Stars carry the words into the bloom' },
+];
+
+/** Choose whether flocks of birds or drifting stars assemble the flower. */
+export function FlightSwitch({ flightMode, onChange }: FlightSwitchProps) {
+  return (
+    <div className="flight-switch" role="group" aria-label="Choose what carries the words into the bloom">
+      {FLIGHT_OPTIONS.map((option) => {
+        const active = option.id === flightMode;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            className={`flight-pill flight-${option.id} ${active ? 'is-active' : ''}`}
+            onClick={() => onChange(option.id)}
+            aria-pressed={active}
+            aria-label={option.hint}
+            title={option.hint}
+          >
+            {option.id === 'birds' ? <BirdIcon /> : <StarIcon />}
+            <span className="flight-label">{option.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

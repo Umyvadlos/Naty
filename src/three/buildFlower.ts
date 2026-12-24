@@ -9,6 +9,14 @@ import {
 } from '../data/languages';
 import type { WordAtlas, WordSprite } from './atlas';
 import { PetalSurface, smoothstep, type PetalLayout, type PetalSpec, type SurfaceFrame } from './petals';
+import {
+  buildPetalSpecs,
+  getSpecies,
+  type LeafSpec,
+  type SpeciesId,
+  type SpeciesProfile,
+  type WordStyle,
+} from './species';
 
 /** World size of one em of the atlas typeface on the petals. */
 export const GLYPH = 0.0365;
@@ -18,18 +26,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const linear = (hexes: string[]) => hexes.map((c) => new THREE.Color(c).toArray());
 
 const PALETTE = {
-  // Lily petals, heart, stamens — white and rose.
-  czech: linear(['#fff4f9', '#ffe6f0', '#ffd9e8', '#ffeff6', '#ffe0ed']),
-  gold: linear(['#f1d19b', '#e9c486', '#f6daad']),
-  pink: linear(['#ff9bc4', '#ffb0d0', '#f98bb8', '#ffbdd7', '#ffa5ca']),
-  ivory: linear(['#fff6f4', '#fff9fa', '#fff0f3']),
-  hubBlush: linear(['#ffe2ea', '#ffd3e1', '#fff0f3', '#ffc9db']),
-  anther: linear(['#ffd0e0', '#ffe6ef', '#fff4f8', '#ffbcd6', '#ffeef4']),
-  // Stems and leaves — greens.
+  // Stems — greens shared by every flower.
   stem: linear(['#5fb46c', '#6ec47a', '#54a563', '#7fd089']),
   stemBright: linear(['#a7e59c', '#bdf0ae', '#93dc8f']),
-  leaf: linear(['#7fca73', '#68bb6b', '#96d98a', '#5fb066', '#a8e096', '#74c272']),
-  leafBright: linear(['#c4efaa', '#d6f6bf', '#b0e896']),
   // The pot — warm terracotta browns.
   pot: linear(['#b87b52', '#a86a45', '#c88f60', '#9d603d', '#c99566', '#b27a52']),
   potBright: linear(['#e0ab79', '#e9b888', '#d59c69', '#efc196']),
@@ -38,6 +37,13 @@ const PALETTE = {
   soil: linear(['#8a5a3c', '#996745', '#7a4f34', '#a4734e']),
   soilBright: linear(['#c08a5c', '#cf9a6b', '#b37c50']),
 };
+
+/** [base, span] glow pair: base + rng() * span. */
+const glowSpan = (pair: [number, number], rng: () => number) => pair[0] + rng() * pair[1];
+/** [min, max] glow pair. */
+const glowRange = (pair: [number, number], rng: () => number) => pair[0] + rng() * (pair[1] - pair[0]);
+const pickColor = (colors: number[][], rng: () => number) =>
+  colors[Math.min(colors.length - 1, Math.floor(rng() * colors.length))];
 
 interface BuiltWord {
   center: THREE.Vector3;
@@ -101,11 +107,6 @@ export interface BouquetBuild {
   stats: FlowerStats;
 }
 
-/** Shared tilt / roll used both by the render groups and by the flight bake. */
-export const BLOOM_TILTS = [0.8, 0.755, 0.85] as const;
-export const BLOOM_ROLLS = [0.02, 0.28, -0.258] as const;
-export const BLOOM_COUNT = 3;
-
 const BLOOM_SEEDS = [
   { petal: 0x51f15e, heart: 0x0b10f10, stem: 0x57e9a1 },
   { petal: 0x7a31c9, heart: 0x2c47d11, stem: 0x68fba2 },
@@ -129,6 +130,7 @@ class LanguageStream {
 
 class FlowerBuilder {
   readonly atlas: WordAtlas;
+  readonly profile: SpeciesProfile;
   readonly flowerWords: BuiltWord[] = [];
   readonly stemWords: BuiltWord[] = [];
   readonly petalCounts: PetalCount[] = [];
@@ -139,8 +141,10 @@ class FlowerBuilder {
     atlas: WordAtlas,
     stream: LanguageStream,
     seeds: { petal: number; heart: number; stem: number },
+    profile: SpeciesProfile,
   ) {
     this.atlas = atlas;
+    this.profile = profile;
     this.stream = stream;
     this.seeds = seeds;
   }
@@ -168,23 +172,30 @@ class FlowerBuilder {
     if (options.color) {
       color = options.color;
       glow = options.glow ?? 1.0;
-    } else if (languageIndex === CZECH_INDEX) {
-      color = PALETTE.czech[Math.floor(rng() * PALETTE.czech.length)];
-      glow = 1.63 + rng() * 0.34 + (hero ? 0.08 : 0);
     } else {
-      // Lilies read white and rose with only a whisper of champagne.
-      const goldWeight = 0.035 + 0.045 * Math.pow(1 - s, 1.6);
-      const pinkWeight = 0.34 + 0.2 * Math.sin(Math.PI * Math.min(1, s * 0.92 + 0.04));
-      const roll = rng();
-      if (roll < goldWeight) {
-        color = PALETTE.gold[Math.floor(rng() * PALETTE.gold.length)];
-        glow = 0.9 + rng() * 0.12;
-      } else if (roll < goldWeight + pinkWeight) {
-        color = PALETTE.pink[Math.floor(rng() * PALETTE.pink.length)];
-        glow = 0.98 + rng() * 0.16;
+      const tone = this.profile.tone;
+      if (languageIndex === CZECH_INDEX) {
+        // MILUJI TĚ is always the brightest inscription on the flower.
+        color = pickColor(tone.bright, rng);
+        glow = glowSpan(tone.brightGlow, rng) + (hero ? tone.brightHeroBoost : 0);
       } else {
-        color = PALETTE.ivory[Math.floor(rng() * PALETTE.ivory.length)];
-        glow = 0.96 + rng() * 0.16;
+        const accentWeight = tone.accentChance(s);
+        const deepWeight = tone.deep.length ? tone.deepChance(s) : 0;
+        const secondaryWeight = tone.secondaryChance(s);
+        const roll = rng();
+        if (roll < accentWeight) {
+          color = pickColor(tone.accent, rng);
+          glow = glowSpan(tone.accentGlow, rng);
+        } else if (roll < accentWeight + deepWeight) {
+          color = pickColor(tone.deep, rng);
+          glow = glowSpan(tone.deepGlow, rng);
+        } else if (roll < accentWeight + deepWeight + secondaryWeight) {
+          color = pickColor(tone.secondary, rng);
+          glow = glowSpan(tone.secondaryGlow, rng);
+        } else {
+          color = pickColor(tone.main, rng);
+          glow = glowSpan(tone.mainGlow, rng);
+        }
       }
     }
 
@@ -244,38 +255,7 @@ class FlowerBuilder {
   // ──────────────────────────────────────────────────────────────────────────
 
   buildPetalSpecs(rng: () => number): PetalSpec[] {
-    const specs: PetalSpec[] = [];
-    for (let i = 0; i < 6; i++) {
-      specs.push({
-        id: `outer-${i}`,
-        kind: 'outer',
-        azimuth: (i * Math.PI) / 3,
-        seed: 1.3 + i * 0.917 + rng() * 0.4,
-        layout: 'veins',
-        length: 0.99 + rng() * 0.065,
-        width: 0.64 + rng() * 0.035,
-        cup: 0.15 + rng() * 0.035,
-        ruffle: 0.78 + rng() * 0.22,
-        bend: 0.045 + rng() * 0.05,
-        reflex: 0.02 + rng() * 0.12,
-      });
-    }
-    for (let i = 0; i < 6; i++) {
-      specs.push({
-        id: `inner-${i}`,
-        kind: 'inner',
-        azimuth: Math.PI / 6 + (i * Math.PI) / 3,
-        seed: 5.1 + i * 0.731 + rng() * 0.4,
-        layout: i % 2 === 0 ? 'rows' : 'veins',
-        length: 1.04 + rng() * 0.07,
-        width: 0.525 + rng() * 0.035,
-        cup: 0.21 + rng() * 0.045,
-        ruffle: 0.5 + rng() * 0.22,
-        bend: 0.03 + rng() * 0.04,
-        reflex: 0.02 + rng() * 0.1,
-      });
-    }
-    return specs;
+    return buildPetalSpecs(this.profile.id, rng);
   }
 
   layoutVeinPetal(surface: PetalSurface, rng: () => number) {
@@ -306,7 +286,8 @@ class FlowerBuilder {
       if (sMax - sMin < 0.14) continue;
 
       // Symmetric columns are staggered slightly so the surface feels hand-set.
-      let arc = surface.arcLengthAtS(sMin) + G * 0.22 + ((k + (spec.kind === 'inner' ? 1 : 0)) % 2) * G * 0.22 + rng() * G * 0.1;
+      const staggerBase = spec.stagger ?? (spec.kind === 'inner' ? 1 : 0);
+      let arc = surface.arcLengthAtS(sMin) + G * 0.22 + ((k + staggerBase) % 2) * G * 0.22 + rng() * G * 0.1;
       const arcMax = surface.arcLengthAtS(sMax) - G * 0.1;
       let guard = 0;
 
@@ -409,23 +390,27 @@ class FlowerBuilder {
     opts: {
       czechChance: number;
       scale: number;
-      colors: number[][];
+      colors: number[] | number[][];
       glowMin: number;
       glowMax: number;
     },
   ): BuiltWord {
     const languageIndex = rng() < opts.czechChance ? CZECH_INDEX : pickOtherLanguage(rng);
+    const single = typeof opts.colors[0] === 'number';
+    const color = single
+      ? (opts.colors as number[])
+      : (opts.colors as number[][])[Math.floor(rng() * opts.colors.length)];
     const word = this.makeWord(rng, 0.4, {
       forceLanguage: languageIndex,
       scaleMultiplier: opts.scale,
-      color: opts.colors[Math.floor(rng() * opts.colors.length)],
+      color,
       glow: opts.glowMin + rng() * (opts.glowMax - opts.glowMin),
     });
     return word;
   }
 
   private addHub(rng: () => number) {
-    const G = GLYPH;
+    const hub = this.profile.hub;
     const rings = [
       { count: 9, y: 0.005, radius: 0.085, em: 0.45, offset: 0.2 },
       { count: 13, y: 0.062, radius: 0.155, em: 0.47, offset: 0.47 },
@@ -436,59 +421,80 @@ class FlowerBuilder {
     for (const ring of rings) {
       for (let j = 0; j < ring.count; j++) {
         const phi = ring.offset + (j / ring.count) * TAU + (rng() - 0.5) * 0.07;
-        const r = ring.radius + (rng() - 0.5) * 0.018;
-        const position = new THREE.Vector3(Math.sin(phi) * r, ring.y + (rng() - 0.5) * 0.02, Math.cos(phi) * r);
+        const r = (ring.radius + (rng() - 0.5) * 0.018) * hub.radiusScale;
+        const position = new THREE.Vector3(
+          Math.sin(phi) * r,
+          hub.baseY + ring.y * hub.radiusScale + (rng() - 0.5) * 0.02,
+          Math.cos(phi) * r,
+        );
         const right = new THREE.Vector3(Math.cos(phi), 0, -Math.sin(phi));
-        const up = UP.clone();
-        const colors = rng() < 0.54 ? PALETTE.czech : PALETTE.hubBlush;
+        const up =
+          hub.orientation === 'facing'
+            ? new THREE.Vector3(-Math.sin(phi), 0, -Math.cos(phi))
+            : UP.clone();
+        const colors = rng() < hub.primaryChance ? hub.primary : hub.secondary;
         const word = this.centerWord(rng, {
           czechChance: CZECH_SHARE,
-          scale: ring.em * (0.94 + rng() * 0.14),
+          scale: ring.em * hub.wordScale * (0.94 + rng() * 0.14),
           colors,
-          glowMin: 0.93,
-          glowMax: 1.24,
+          glowMin: hub.glow[0],
+          glowMax: hub.glow[1],
         });
         this.pushCenter(position, right, up, word);
       }
     }
-    void G;
 
     // A tiny glowing knot at the very centre closes the hub.
-    const knotColors = [...PALETTE.czech, ...PALETTE.gold];
     for (let i = 0; i < 7; i++) {
       const angle = (i / 7) * TAU + rng() * 0.3;
-      const position = new THREE.Vector3(Math.sin(angle) * 0.035, 0.05 + rng() * 0.08, Math.cos(angle) * 0.035);
-      const right = new THREE.Vector3(Math.cos(angle), 0.25 * Math.sin(angle * 2.0), -Math.sin(angle));
-      const up = new THREE.Vector3(0.1 * Math.sin(angle), 1, 0.15 * Math.cos(angle));
+      const knotR = 0.035 * hub.radiusScale;
+      const position = new THREE.Vector3(
+        Math.sin(angle) * knotR,
+        hub.baseY + (0.05 + rng() * 0.08) * hub.radiusScale,
+        Math.cos(angle) * knotR,
+      );
+      const right =
+        hub.orientation === 'facing'
+          ? new THREE.Vector3(Math.cos(angle), 0.25 * Math.sin(angle * 2.0), -Math.sin(angle))
+          : new THREE.Vector3(Math.cos(angle), 0.25 * Math.sin(angle * 2.0), -Math.sin(angle));
+      const up =
+        hub.orientation === 'facing'
+          ? new THREE.Vector3(-Math.sin(angle), 0.15 * Math.cos(angle), -Math.cos(angle))
+          : new THREE.Vector3(0.1 * Math.sin(angle), 1, 0.15 * Math.cos(angle));
       const word = this.centerWord(rng, {
         czechChance: CZECH_SHARE,
-        scale: 0.42 + rng() * 0.08,
-        colors: knotColors,
-        glowMin: 1.12,
-        glowMax: 1.48,
+        scale: (0.42 + rng() * 0.08) * hub.wordScale,
+        colors: hub.knot,
+        glowMin: hub.knotGlow[0],
+        glowMax: hub.knotGlow[1],
       });
       this.pushCenter(position, right, up, word);
     }
   }
 
   private addStamens(rng: () => number) {
+    const cfg = this.profile.stamens;
+    if (!cfg) return;
     const G = GLYPH;
-    const azimuths = [10, 68, 131, 191, 249, 311].map((d) => (d * Math.PI) / 180);
-    const lengths = [1.33, 1.19, 1.4, 1.27, 1.17, 1.37];
-    const spreads = [0.47, 0.57, 0.42, 0.5, 0.59, 0.45];
-    const sways = [0.05, -0.07, 0.06, -0.04, 0.06, -0.05];
 
-    azimuths.forEach((azimuth, index) => {
+    cfg.azimuths.forEach((azimuth, index) => {
       const axisR = new THREE.Vector3(Math.sin(azimuth), 0, Math.cos(azimuth));
       const axisS = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
-      const length = lengths[index];
-      const spread = spreads[index];
-      const sway = sways[index];
+      const length = cfg.lengths[index] ?? cfg.lengths[0];
+      const spread = cfg.spreads[index] ?? cfg.spreads[0];
+      const sway = cfg.sways[index] ?? 0;
 
       const curvePoint = (t: number) => {
-        const radial = 0.05 + spread * Math.pow(t, 1.38) + 0.025 * Math.sin(Math.PI * t);
-        const y = 0.14 + length * t - 0.055 * t * t;
-        const lateral = sway * Math.sin(Math.PI * t) * t;
+        const radial =
+          cfg.startR +
+          spread * Math.pow(t, cfg.radialPower) +
+          0.025 * Math.sin(Math.PI * t) +
+          cfg.curl * 0.38 * Math.pow(t, 2.1);
+        const y =
+          cfg.startY +
+          length * t -
+          (0.055 + cfg.curl * 1.15 * smoothstep(0.52, 1, t)) * t * t;
+        const lateral = sway * Math.sin(Math.PI * t) * t + cfg.swirl * Math.sin(t * Math.PI * 1.6) * t;
         return new THREE.Vector3(
           axisR.x * radial + axisS.x * lateral,
           y,
@@ -508,12 +514,18 @@ class FlowerBuilder {
       const arcLimit = total * 0.875;
       let guard = 0;
       while (arc < arcLimit && guard++ < 24) {
+        const colors =
+          rng() < cfg.palettePick
+            ? pickColor(cfg.palette.bright, rng)
+            : rng() < 0.5
+              ? pickColor(cfg.palette.warm, rng)
+              : pickColor(cfg.palette.soft, rng);
         const word = this.centerWord(rng, {
           czechChance: CZECH_SHARE,
-          scale: 0.64 + rng() * 0.08,
-          colors: rng() < 0.6 ? PALETTE.czech : rng() < 0.5 ? PALETTE.pink : PALETTE.ivory,
-          glowMin: 1.02,
-          glowMax: 1.36,
+          scale: cfg.wordScale[0] + rng() * cfg.wordScale[1],
+          colors,
+          glowMin: cfg.filamentGlow[0],
+          glowMax: cfg.filamentGlow[0] + cfg.filamentGlow[1],
         });
         if (arc + word.width > total * 0.905) break;
         const centerArc = arc + word.width * 0.5;
@@ -528,26 +540,22 @@ class FlowerBuilder {
       const tip = pointAtArc(samples, cumulative, tipArc);
       const tangent = tangentAtArc(tipArc);
       const antherUp = axisS.clone().addScaledVector(tangent, -axisS.dot(tangent)).normalize();
-      const antherRows = [
-        { side: -0.036, longs: [-0.062, 0.055] },
-        { side: 0.0, longs: [-0.096, 0.002, 0.092] },
-        { side: 0.036, longs: [-0.058, 0.058] },
-      ];
-      for (const row of antherRows) {
+      const size = cfg.antherSize;
+      for (const row of cfg.antherRows) {
         for (const longOffset of row.longs) {
           const word = this.centerWord(rng, {
             czechChance: CZECH_SHARE,
-            scale: 0.43 + rng() * 0.09,
-            colors: PALETTE.anther,
-            glowMin: 1.16,
-            glowMax: 1.46,
+            scale: cfg.antherScale[0] + rng() * cfg.antherScale[1],
+            colors: pickColor(cfg.antherColors, rng),
+            glowMin: cfg.antherGlow[0],
+            glowMax: cfg.antherGlow[0] + cfg.antherGlow[1],
           });
           const jitter = (rng() - 0.5) * 0.012;
           const position = tip
             .clone()
-            .addScaledVector(tangent, longOffset + 0.025 + jitter)
-            .addScaledVector(antherUp, row.side + (rng() - 0.5) * 0.008);
-          position.addScaledVector(axisR, 0.012 * Math.sin(longOffset * 30));
+            .addScaledVector(tangent, (longOffset + 0.025 + jitter) * size)
+            .addScaledVector(antherUp, (row.side + (rng() - 0.5) * 0.008) * size);
+          position.addScaledVector(axisR, 0.012 * size * Math.sin(longOffset * 30));
           this.pushCenter(position, tangent, antherUp, word);
         }
       }
@@ -555,9 +563,11 @@ class FlowerBuilder {
   }
 
   private addPistil(rng: () => number) {
+    const cfg = this.profile.pistil;
+    if (!cfg) return;
     const G = GLYPH;
     const curvePoint = (t: number) => {
-      const y = 0.12 + 1.68 * t;
+      const y = 0.12 + cfg.length * t;
       return new THREE.Vector3(0.035 * Math.sin(t * 2.8 + 0.4) * t + 0.02 * t, y + 0.02 * Math.sin(t * 3.1), 0.055 * Math.sin(t * 2.2) * t);
     };
     const { samples, cumulative, total } = sampleCurve(curvePoint, 120);
@@ -572,12 +582,13 @@ class FlowerBuilder {
     const side = new THREE.Vector3(1, 0, 0);
     let guard = 0;
     while (arc < arcLimit && guard++ < 30) {
+      const colors = rng() < cfg.brightPick ? pickColor(cfg.palette.bright, rng) : pickColor(cfg.palette.soft, rng);
       const word = this.centerWord(rng, {
         czechChance: CZECH_SHARE,
-        scale: 0.64 + rng() * 0.08,
-        colors: rng() < 0.7 ? PALETTE.czech : PALETTE.ivory,
-        glowMin: 1.06,
-        glowMax: 1.4,
+        scale: cfg.wordScale[0] + rng() * cfg.wordScale[1],
+        colors,
+        glowMin: cfg.filamentGlow[0],
+        glowMax: cfg.filamentGlow[0] + cfg.filamentGlow[1],
       });
       if (arc + word.width > total * 0.93) break;
       const centerArc = arc + word.width * 0.5;
@@ -589,6 +600,7 @@ class FlowerBuilder {
 
     // Three-lobed stigma: little rose-coloured words opening like a crown.
     const tip = pointAtArc(samples, cumulative, total * 0.975);
+    const lobeK = cfg.lobeScale[0] / 0.42;
     const lobes = [
       { x: -0.06, y: 0.02, z: 0.01, right: new THREE.Vector3(0.93, -0.36, 0.05) },
       { x: 0.06, y: 0.02, z: 0.035, right: new THREE.Vector3(0.95, 0.3, 0.02) },
@@ -596,14 +608,19 @@ class FlowerBuilder {
     ];
     for (const lobe of lobes) {
       for (let j = 0; j < 3; j++) {
+        const colors = rng() < cfg.lobeBrightPick ? pickColor(cfg.lobePalette.bright, rng) : pickColor(cfg.lobePalette.soft, rng);
         const word = this.centerWord(rng, {
           czechChance: CZECH_SHARE,
-          scale: 0.42 + rng() * 0.07,
-          colors: rng() < 0.75 ? PALETTE.czech : PALETTE.pink,
-          glowMin: 1.16,
-          glowMax: 1.48,
+          scale: cfg.lobeScale[0] + rng() * cfg.lobeScale[1],
+          colors,
+          glowMin: cfg.lobeGlow[0],
+          glowMax: cfg.lobeGlow[0] + cfg.lobeGlow[1],
         });
-        const offset = new THREE.Vector3(lobe.x + (j - 1) * 0.016, lobe.y + (j - 1) * 0.026, lobe.z + (j - 1) * 0.012);
+        const offset = new THREE.Vector3(
+          (lobe.x + (j - 1) * 0.016) * lobeK,
+          (lobe.y + (j - 1) * 0.026) * lobeK,
+          (lobe.z + (j - 1) * 0.012) * lobeK,
+        );
         const up = new THREE.Vector3(0.1 * (j - 1), 1, 0.25);
         this.pushCenter(tip.clone().add(offset), lobe.right, up, word);
       }
@@ -702,35 +719,6 @@ function potBodyRadius(y: number) {
   const t = Math.min(1, Math.max(0, (POT.bodyTopY - y) / (POT.bodyTopY - POT.bodyBottomY)));
   return POT.bodyTopR + (POT.bodyBottomR - POT.bodyTopR) * t;
 }
-
-interface LeafSpec {
-  id: string;
-  azimuth: number;
-  rho0: number;
-  y0: number;
-  r1: number;
-  h1: number;
-  r2: number;
-  h2: number;
-  r3: number;
-  h3: number;
-  width: number;
-  cup: number;
-  sweep: number;
-  seed: number;
-}
-
-const deg = (d: number) => (d * Math.PI) / 180;
-
-/** Six arching lily leaves that rise from the pot and fan out beneath the blooms. */
-const LEAF_SPECS: LeafSpec[] = [
-  { id: 'leaf-0', azimuth: deg(36), rho0: 0.55, y0: -1.34, r1: 1.02, h1: -0.76, r2: 1.68, h2: -0.28, r3: 2.58, h3: -0.22, width: 0.225, cup: 0.5, sweep: 0.25, seed: 1.7 },
-  { id: 'leaf-1', azimuth: deg(-39), rho0: 0.55, y0: -1.34, r1: 0.98, h1: -0.72, r2: 1.6, h2: -0.24, r3: 2.46, h3: -0.2, width: 0.225, cup: 0.52, sweep: -0.28, seed: 3.1 },
-  { id: 'leaf-2', azimuth: deg(99), rho0: 0.5, y0: -1.33, r1: 0.95, h1: -0.62, r2: 1.78, h2: -0.06, r3: 2.78, h3: 0.06, width: 0.21, cup: 0.48, sweep: 0.2, seed: 4.6 },
-  { id: 'leaf-3', azimuth: deg(-105), rho0: 0.5, y0: -1.33, r1: 0.92, h1: -0.66, r2: 1.72, h2: -0.1, r3: 2.66, h3: 0.02, width: 0.21, cup: 0.5, sweep: -0.22, seed: 5.9 },
-  { id: 'leaf-4', azimuth: deg(152), rho0: 0.56, y0: -1.34, r1: 0.9, h1: -0.74, r2: 1.5, h2: -0.28, r3: 2.32, h3: -0.16, width: 0.195, cup: 0.46, sweep: 0.16, seed: 7.2 },
-  { id: 'leaf-5', azimuth: deg(-151), rho0: 0.56, y0: -1.33, r1: 0.9, h1: -0.7, r2: 1.5, h2: -0.24, r3: 2.3, h3: -0.14, width: 0.195, cup: 0.46, sweep: -0.18, seed: 8.4 },
-];
 
 /**
  * A long, arching lily leaf. Like PetalSurface it is parametric, so every
@@ -890,21 +878,21 @@ class LeafSurface {
   }
 }
 
-interface WordStyle {
-  normal: number[][];
-  bright: number[][];
-  glow: [number, number];
-  brightGlow: [number, number];
-}
-
 /** Builds the brown pot, its dark soil and the green leaves out of words. */
 class ArrangementBuilder {
   readonly potWords: BuiltWord[] = [];
   readonly leafWords: BuiltWord[] = [];
   private readonly builder: FlowerBuilder;
+  private readonly profile: SpeciesProfile;
 
-  constructor(atlas: WordAtlas, stream: LanguageStream) {
-    this.builder = new FlowerBuilder(atlas, stream, { petal: 0xa11a7e, heart: 0xb22b8f, stem: 0xc33ca0 });
+  constructor(atlas: WordAtlas, stream: LanguageStream, profile: SpeciesProfile) {
+    this.profile = profile;
+    this.builder = new FlowerBuilder(
+      atlas,
+      stream,
+      { petal: 0xa11a7e, heart: 0xb22b8f, stem: 0xc33ca0 },
+      profile,
+    );
   }
 
   build() {
@@ -1108,12 +1096,7 @@ class ArrangementBuilder {
   private layoutLeaf(surface: LeafSurface, rng: () => number) {
     const G = GLYPH;
     const spec = surface.spec;
-    const style: WordStyle = {
-      normal: PALETTE.leaf,
-      bright: PALETTE.leafBright,
-      glow: [1.04, 1.3],
-      brightGlow: [1.34, 1.62],
-    };
+    const style: WordStyle = this.profile.leaf.style;
     const qMax = spec.width * 0.82;
     const targetGap = G * 0.94;
     const nLines = Math.max(3, Math.floor((2 * qMax) / targetGap) + 1);
@@ -1166,8 +1149,8 @@ class ArrangementBuilder {
   }
 
   private buildLeaves() {
-    const rng = mulberry32(0x1eaf42);
-    for (const spec of LEAF_SPECS) {
+    const rng = mulberry32(this.profile.leaf.seed);
+    for (const spec of this.profile.leaf.specs) {
       const surface = new LeafSurface(spec);
       this.layoutLeaf(surface, rng);
     }
@@ -1406,14 +1389,34 @@ function bakeInstances(words: BuiltWord[], options: InstanceBakeOptions) {
   return { geometry, detachers };
 }
 
+const bouquetCache = new WeakMap<WordAtlas, Map<SpeciesId, BouquetBuild>>();
+
 /**
- * Builds the complete bouquet: three lilies in a brown pot with green leaves.
- * Every part is baked into instanced geometry (one bloom mesh and one stem mesh
- * per lily, plus one shared arrangement mesh for pot + leaves) and all of them
- * share one balanced bag of 120 languages.
+ * Builds (or returns the cached) complete flower for a species: its blooms in
+ * a brown pot with green leaves. Every part is baked into instanced geometry
+ * (one bloom mesh and one stem mesh per bloom, plus one shared arrangement
+ * mesh for pot + leaves) and all of them share one balanced bag of 120 languages.
  */
-export function buildBouquet(atlas: WordAtlas): BouquetBuild {
-  const stream = new LanguageStream(12000, 0x1a669e);
+export function buildBouquet(atlas: WordAtlas, speciesId: SpeciesId = 'lily'): BouquetBuild {
+  let perAtlas = bouquetCache.get(atlas);
+  if (!perAtlas) {
+    perAtlas = new Map();
+    bouquetCache.set(atlas, perAtlas);
+  }
+  const cached = perAtlas.get(speciesId);
+  if (cached) return cached;
+  const built = buildBouquetUncached(atlas, speciesId);
+  perAtlas.set(speciesId, built);
+  return built;
+}
+
+function buildBouquetUncached(atlas: WordAtlas, speciesId: SpeciesId): BouquetBuild {
+  const profile = getSpecies(speciesId);
+  // A compact bag (3 200 draws) keeps every one of the 120 languages woven in
+  // several times even on the smaller blooms; larger flowers keep drawing from
+  // the weighted fallback once the bag is spent.
+  const stream = new LanguageStream(3200, profile.streamSeed);
+  const bloomCount = Math.min(profile.tilts.length, profile.rolls.length, BLOOM_SEEDS.length);
   const flowers: FlowerRun[] = [];
   const petalCounts: PetalCount[] = [];
   const languageCounts = new Array(LANGUAGES.length).fill(0) as number[];
@@ -1426,8 +1429,10 @@ export function buildBouquet(atlas: WordAtlas): BouquetBuild {
   let petalWordCount = 0;
   let totalDetachers = 0;
 
-  for (let flowerIndex = 0; flowerIndex < BLOOM_COUNT; flowerIndex++) {
-    const builder = new FlowerBuilder(atlas, stream, BLOOM_SEEDS[flowerIndex]);
+  for (let flowerIndex = 0; flowerIndex < bloomCount; flowerIndex++) {
+    const tiltX = profile.tilts[flowerIndex];
+    const rollZ = profile.rolls[flowerIndex];
+    const builder = new FlowerBuilder(atlas, stream, BLOOM_SEEDS[flowerIndex], profile);
     builder.buildPetals();
     builder.buildHeart();
     builder.buildStem();
@@ -1436,8 +1441,8 @@ export function buildBouquet(atlas: WordAtlas): BouquetBuild {
       space: 'flower',
       seed: 0x2222aa + flowerIndex * 0x10101,
       flowerIndex,
-      tiltX: BLOOM_TILTS[flowerIndex],
-      rollZ: BLOOM_ROLLS[flowerIndex],
+      tiltX,
+      rollZ,
     });
     const stem = bakeInstances(builder.stemWords, {
       space: 'stem',
@@ -1460,7 +1465,7 @@ export function buildBouquet(atlas: WordAtlas): BouquetBuild {
   }
 
   // Pot, soil and leaves join the same language stream after the blooms.
-  const arrangementBuilder = new ArrangementBuilder(atlas, stream);
+  const arrangementBuilder = new ArrangementBuilder(atlas, stream, profile);
   arrangementBuilder.build();
   const arrangementWords = [...arrangementBuilder.potWords, ...arrangementBuilder.leafWords];
   const arrangement = bakeInstances(arrangementWords, {
@@ -1487,7 +1492,7 @@ export function buildBouquet(atlas: WordAtlas): BouquetBuild {
     czechShare: totalWords ? czechWords / totalWords : 0,
     detachers: totalDetachers,
     languageCounts,
-    flowerCount: BLOOM_COUNT,
+    flowerCount: bloomCount,
     petalCounts,
   };
 
@@ -1496,7 +1501,7 @@ export function buildBouquet(atlas: WordAtlas): BouquetBuild {
     const present = languageCounts.filter((count) => count > 0).length;
     const othersSorted = languageCounts.slice(1).sort((a, b) => a - b);
     console.info(
-      `[Kytice] ${BLOOM_COUNT} lilies in a woven pot · ${stats.totalWords} words (${petalWordCount} petals · ${stats.planterWords} pot · ${stats.leafWords} leaves · ${stemWords} stems) · ${stats.czechWords} MILUJI TĚ (${(stats.czechShare * 100).toFixed(1)}%) · ${present}/${LANGUAGES.length} languages · rarest ${othersSorted[0]}× · loudest other ${othersSorted[othersSorted.length - 1]}× · ${stats.detachers} detachers`,
+      `[Kytice] ${profile.label} · ${bloomCount} bloom${bloomCount === 1 ? '' : 's'} in a woven pot · ${stats.totalWords} words (${petalWordCount} petals · ${stats.planterWords} pot · ${stats.leafWords} leaves · ${stemWords} stems) · ${stats.czechWords} MILUJI TĚ (${(stats.czechShare * 100).toFixed(1)}%) · ${present}/${LANGUAGES.length} languages · rarest ${othersSorted[0]}× · loudest other ${othersSorted[othersSorted.length - 1]}× · ${stats.detachers} detachers`,
     );
   }
 

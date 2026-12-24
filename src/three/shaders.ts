@@ -1,10 +1,10 @@
 /**
  * Vertex shader for the instanced inscriptions.
  *
- * Every word is also a bird. Before it settles onto a petal it loiters with
- * its flock, flies a curved corridor with a banking, flapping wing silhouette,
- * then folds its flight frame into the word's final petal frame. Once landed
- * it breathes, glints and may detach and drift back.
+ * Every word is carried in by a bird or a star (uStars chooses). Before it
+ * settles onto a petal it loiters with its flock / constellation, flies a
+ * curved corridor, then folds its flight frame into the word's final petal
+ * frame. Once landed it breathes, glints and may detach and drift back.
  */
 export const wordVertexShader = /* glsl */ `
 precision highp float;
@@ -13,6 +13,7 @@ uniform float uTime;
 uniform float uAssemble;
 uniform float uEmergeTime;
 uniform float uDetachLive;
+uniform float uStars;
 
 attribute vec3 aTargetCenter;
 attribute vec3 aTargetRight;
@@ -20,7 +21,7 @@ attribute vec3 aTargetUp;
 attribute vec3 aStartCenter;
 attribute vec3 aControlA;
 attribute vec3 aControlB;
-attribute vec4 aFlight;     // bird phase, wing speed, size multiplier, loiter radius
+attribute vec4 aFlight;     // phase / wing speed (or twinkle rate), size mult, loiter radius
 attribute vec2 aScale;      // target word width, height
 attribute vec4 aUvRect;     // atlas cell: x, y, w, h
 attribute vec3 aColor;
@@ -30,9 +31,9 @@ attribute vec4 aDriftDir;   // azimuth, elevation, shimmer speed, bank gain
 
 varying vec2 vUv;
 varying vec3 vWordColor;
-varying vec3 vBirdColor;
+varying vec3 vFlightColor;
 varying float vWordAlpha;
-varying float vBirdAlpha;
+varying float vFlightAlpha;
 varying vec2 vQuad;
 varying float vFlap;
 
@@ -48,7 +49,7 @@ vec3 bezier(vec3 a, vec3 b, vec3 c, vec3 d, float t) {
 void main() {
   float phase = aMeta.w * 6.2831853;
 
-  // 1 ── flight: each word is a bird. It circles its flock's roost, then
+  // 1 ── flight: each word is a bird or a star. It circles its roost, then
   //      sweeps along a curved corridor and folds into its place on a petal.
   float flightDur = 0.58;
   float flyT = clamp((uAssemble - aMeta.y) / flightDur, 0.0, 1.0);
@@ -61,12 +62,21 @@ void main() {
 
   vec3 center = bezier(p0, p1, p2, p3, k);
 
-  // Waiting flocks circle their roost like a murmuration.
+  // Waiting flocks / constellations circle their roost.
   float loiterAmt = 1.0 - smoothstep(0.0, 0.11, flyT);
   if (aFlight.w > 0.0) {
     float la = uTime * 0.82 + phase;
     center += vec3(cos(la), 0.26 * sin(la * 1.7 + phase * 2.0), sin(la)) * (aFlight.w * loiterAmt);
   }
+
+  // Stars float a little on their way in instead of cutting straight lines;
+  // the offset vanishes at both ends so they still land exactly on their words.
+  float starFloat = sin(3.14159265 * flyT) * uStars;
+  center += vec3(
+    sin(uTime * 0.85 + phase * 3.4),
+    0.55 * sin(uTime * 0.65 + phase * 2.1),
+    cos(uTime * 0.78 + phase * 2.7)
+  ) * (0.075 * starFloat);
 
   // Flight heading from the curve's tangent; wing span is horizontal.
   float eT = 0.022;
@@ -89,21 +99,48 @@ void main() {
   vec3 birdRight = normalize(wingSpan * cos(bank) - wingNormal * sin(bank));
   vec3 birdUp = forward;
 
-  // Fold the flight frame and size into the final word frame as the bird lands.
+  // Stars are billboards facing the camera, turning slowly in their own plane.
+  // Pull the world-space billboard axes back through the model matrix
+  // (inverse of each scaled, rotated column) so the quad billboards correctly
+  // whatever the bloom's scale or tilt is.
+  vec3 earlyWorld = (modelMatrix * vec4(center, 1.0)).xyz;
+  vec3 camDir = normalize(cameraPosition - earlyWorld);
+  vec3 starRightW = cross(worldUp, camDir);
+  if (length(starRightW) < 0.08) starRightW = cross(vec3(0.0, 0.0, 1.0), camDir);
+  starRightW = normalize(starRightW);
+  vec3 starUpW = normalize(cross(camDir, starRightW));
+  vec3 mc0 = modelMatrix[0].xyz / max(dot(modelMatrix[0].xyz, modelMatrix[0].xyz), 1e-6);
+  vec3 mc1 = modelMatrix[1].xyz / max(dot(modelMatrix[1].xyz, modelMatrix[1].xyz), 1e-6);
+  vec3 mc2 = modelMatrix[2].xyz / max(dot(modelMatrix[2].xyz, modelMatrix[2].xyz), 1e-6);
+  vec3 starRight = normalize(vec3(dot(mc0, starRightW), dot(mc1, starRightW), dot(mc2, starRightW)));
+  vec3 starUp = normalize(vec3(dot(mc0, starUpW), dot(mc1, starUpW), dot(mc2, starUpW)));
+  float starSpin = phase * 0.55 + uTime * (0.2 + aFlight.x * 0.22);
+  float starCos = cos(starSpin);
+  float starSin = sin(starSpin);
+  vec3 spinRight = starRight * starCos + starUp * starSin;
+  vec3 spinUp = -starRight * starSin + starUp * starCos;
+
+  vec3 flightRight = normalize(mix(birdRight, spinRight, uStars));
+  vec3 flightUp = normalize(mix(birdUp, spinUp, uStars));
+
+  // Fold the flight frame and size into the final word frame as the carrier lands.
   float settle = smoothstep(0.76, 0.992, flyT);
   vec3 targetRight = normalize(aTargetRight);
   vec3 targetUp = normalize(aTargetUp);
-  vec3 right = normalize(mix(birdRight, targetRight, settle) + targetRight * 0.0001);
-  vec3 up = mix(birdUp, targetUp, settle);
+  vec3 right = normalize(mix(flightRight, targetRight, settle) + targetRight * 0.0001);
+  vec3 up = mix(flightUp, targetUp, settle);
   up -= right * dot(up, right);
   up = normalize(up + targetUp * 0.0001);
   vec3 normal = normalize(cross(right, up));
 
   float assembled = smoothstep(0.93, 1.0, flyT);
 
-  // Generous silhouettes: every bird reads clearly as a bird while it flies.
+  // Generous silhouettes: every bird or star reads clearly while it flies.
   float baseBird = clamp(max(aScale.y * 3.35, 0.17) * aFlight.z, 0.15, 0.305);
-  vec2 flightScale = vec2(baseBird * 2.1, baseBird * 1.42);
+  vec2 birdFlightScale = vec2(baseBird * 2.1, baseBird * 1.42);
+  float baseStar = clamp(max(aScale.y * 3.0, 0.14) * aFlight.z, 0.14, 0.255);
+  vec2 starFlightScale = vec2(baseStar * 1.95);
+  vec2 flightScale = mix(birdFlightScale, starFlightScale, uStars);
   vec2 size = mix(flightScale, aScale, settle);
 
   // 2 ── living surface: each word breathes a fraction of a millimetre
@@ -171,8 +208,24 @@ void main() {
   float wingBeat = 0.64 + 0.36 * sin(uTime * 0.72 + phase * 4.0 + aFlight.x * 11.0);
   float flap = sin(uTime * aFlight.y + phase * 6.2831) * wingBeat;
   float birdLight = 1.5 + 0.3 * smoothstep(0.9, 1.6, aMeta.z) + 0.2 * shimmer;
-  vBirdColor = mix(aColor, vec3(1.0, 0.94, 0.87), 0.2) * birdLight * (0.76 + 0.3 * facing);
-  vBirdAlpha = vis * (1.0 - smoothstep(0.78, 0.93, flyT));
+  vec3 birdTint = mix(aColor, vec3(1.0, 0.94, 0.87), 0.2);
+
+  // Stars twinkle in warm gold, blush and cool blue-white, with a hint of the
+  // flower's own colour so they still feel like they belong to this bloom.
+  float starTwinkle = 0.72 + 0.28 * sin(uTime * (1.1 + aFlight.x * 2.6) + phase * 6.2831 + aFlight.y * 0.35);
+  float starFlare = pow(max(sin(uTime * (0.85 + aFlight.x * 1.4) + phase * 9.0), 0.0), 10.0);
+  float starLight = 1.32 + 0.4 * starTwinkle + 0.62 * starFlare;
+  vec3 starTint = mix(
+    mix(vec3(1.0, 0.8, 0.48), vec3(1.0, 0.86, 0.9), smoothstep(0.12, 0.55, aFlight.x)),
+    vec3(0.68, 0.8, 1.0),
+    smoothstep(0.7, 0.98, aFlight.x) * 0.9
+  );
+  starTint = mix(starTint, aColor, 0.12);
+
+  float flightLight = mix(birdLight, starLight, uStars);
+  vec3 flightTint = mix(birdTint, starTint, uStars);
+  vFlightColor = flightTint * flightLight * (0.76 + 0.3 * facing);
+  vFlightAlpha = vis * (1.0 - smoothstep(0.78, 0.93, flyT));
   vFlap = flap;
 }
 `;
@@ -181,12 +234,13 @@ export const wordFragmentShader = /* glsl */ `
 precision highp float;
 
 uniform sampler2D uAtlas;
+uniform float uStars;
 
 varying vec2 vUv;
 varying vec3 vWordColor;
-varying vec3 vBirdColor;
+varying vec3 vFlightColor;
 varying float vWordAlpha;
-varying float vBirdAlpha;
+varying float vFlightAlpha;
 varying vec2 vQuad;
 varying float vFlap;
 
@@ -222,22 +276,42 @@ float sdBird(vec2 p, float flap) {
   return d;
 }
 
+/** Four-pointed star sparkle in the quad's local [-1, 1] space. */
+float sdSparkle(vec2 p) {
+  vec2 q = abs(p);
+  float d = length(p) - 0.15;
+  // Long cardinal rays.
+  d = min(d, sdTaper(q, vec2(0.0), vec2(0.88, 0.0), 0.13, 0.008));
+  d = min(d, sdTaper(q, vec2(0.0), vec2(0.0, 0.88), 0.13, 0.008));
+  // Shorter diagonal rays soften the sparkle.
+  d = min(d, sdTaper(q, vec2(0.0), vec2(0.39, 0.39), 0.07, 0.0));
+  return d;
+}
+
 void main() {
   // Single-channel alpha atlas (R8): the glyph coverage lives in the red channel.
   float glyph = texture2D(uAtlas, vUv).r;
   float wordA = glyph * vWordAlpha;
 
-  float birdShape = 0.0;
-  if (vBirdAlpha > 0.002) {
-    float d = sdBird(vQuad, vFlap);
-    birdShape = smoothstep(0.04, -0.04, d);
+  float flightShape = 0.0;
+  if (vFlightAlpha > 0.002) {
+    if (uStars > 0.5) {
+      float d = sdSparkle(vQuad);
+      float body = smoothstep(0.035, -0.035, d);
+      // A soft halo around the sparkle so small stars still feel luminous.
+      float halo = pow(max(1.0 - length(vQuad), 0.0), 2.4) * 0.22;
+      flightShape = clamp(body + halo * (1.0 - body), 0.0, 1.0);
+    } else {
+      float d = sdBird(vQuad, vFlap);
+      flightShape = smoothstep(0.04, -0.04, d);
+    }
   }
-  float birdA = birdShape * vBirdAlpha;
+  float flightA = flightShape * vFlightAlpha;
 
-  float alpha = wordA + birdA;
+  float alpha = wordA + flightA;
   if (alpha < 0.035) discard;
 
-  vec3 col = (vWordColor * wordA + vBirdColor * birdA) / max(alpha, 0.0001);
+  vec3 col = (vWordColor * wordA + vFlightColor * flightA) / max(alpha, 0.0001);
   // HDR linear output. Bloom and ACES tone mapping are applied by the composer.
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }
