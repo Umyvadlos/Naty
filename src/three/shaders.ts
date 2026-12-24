@@ -14,6 +14,7 @@ uniform float uAssemble;
 uniform float uEmergeTime;
 uniform float uDetachLive;
 uniform float uStars;
+uniform float uJeeps;
 
 attribute vec3 aTargetCenter;
 attribute vec3 aTargetRight;
@@ -120,11 +121,27 @@ void main() {
   vec3 spinRight = starRight * starCos + starUp * starSin;
   vec3 spinUp = -starRight * starSin + starUp * starCos;
 
-  vec3 flightRight = normalize(mix(birdRight, spinRight, uStars));
-  vec3 flightUp = normalize(mix(birdUp, spinUp, uStars));
+  // Jeeps ride as upright side-on billboards, nose pointing along their travel
+  // and pitching a little as the route climbs or dips.
+  vec3 worldForward = normalize(mat3(modelMatrix) * forward);
+  float jeepFace = dot(worldForward, starRightW) < 0.0 ? -1.0 : 1.0;
+  vec3 jeepRightW = starRightW * jeepFace;
+  vec3 jeepRight = normalize(vec3(dot(mc0, jeepRightW), dot(mc1, jeepRightW), dot(mc2, jeepRightW)));
+  jeepRight = normalize(jeepRight - starUp * dot(jeepRight, starUp));
+  float jeepPitch = clamp(worldForward.y * 0.34, -0.24, 0.24)
+    + 0.045 * sin(uTime * 6.5 + phase * 17.0);
+  float jp = cos(jeepPitch);
+  float js = sin(jeepPitch);
+  vec3 jeepFlightRight = jeepRight * jp + starUp * js;
+  vec3 jeepFlightUp = -jeepRight * js + starUp * jp;
+
+  vec3 flightRight = normalize(mix(mix(birdRight, spinRight, uStars), jeepFlightRight, uJeeps));
+  vec3 flightUp = normalize(mix(mix(birdUp, spinUp, uStars), jeepFlightUp, uJeeps));
 
   // Fold the flight frame and size into the final word frame as the carrier lands.
   float settle = smoothstep(0.76, 0.992, flyT);
+  // Jeeps bounce gently on their suspension while they drive in.
+  center += jeepFlightUp * (0.019 * sin(uTime * 8.2 + phase * 23.0) * (1.0 - settle) * uJeeps);
   vec3 targetRight = normalize(aTargetRight);
   vec3 targetUp = normalize(aTargetUp);
   vec3 right = normalize(mix(flightRight, targetRight, settle) + targetRight * 0.0001);
@@ -140,7 +157,9 @@ void main() {
   vec2 birdFlightScale = vec2(baseBird * 2.1, baseBird * 1.42);
   float baseStar = clamp(max(aScale.y * 3.0, 0.14) * aFlight.z, 0.14, 0.255);
   vec2 starFlightScale = vec2(baseStar * 1.95);
-  vec2 flightScale = mix(birdFlightScale, starFlightScale, uStars);
+  float baseJeep = clamp(max(aScale.y * 2.9, 0.17) * aFlight.z, 0.178, 0.315);
+  vec2 jeepFlightScale = vec2(baseJeep * 2.75, baseJeep * 2.0);
+  vec2 flightScale = mix(mix(birdFlightScale, starFlightScale, uStars), jeepFlightScale, uJeeps);
   vec2 size = mix(flightScale, aScale, settle);
 
   // 2 ── living surface: each word breathes a fraction of a millimetre
@@ -222,8 +241,15 @@ void main() {
   );
   starTint = mix(starTint, aColor, 0.12);
 
-  float flightLight = mix(birdLight, starLight, uStars);
-  vec3 flightTint = mix(birdTint, starTint, uStars);
+  // Jeeps come in weathered olive, sand, slate and the odd cherry-red body.
+  float jeepLight = 0.86 + 0.14 * sin(uTime * 6.2 + phase * 11.0) + 0.08 * shimmer;
+  vec3 jeepTint = mix(vec3(0.3, 0.5, 0.2), vec3(0.78, 0.5, 0.18), smoothstep(0.08, 0.45, aFlight.x));
+  jeepTint = mix(jeepTint, vec3(0.22, 0.38, 0.58), smoothstep(0.5, 0.8, aFlight.x) * 0.88);
+  jeepTint = mix(jeepTint, vec3(0.72, 0.13, 0.1), smoothstep(0.82, 0.99, aFlight.x) * 0.92);
+  jeepTint = mix(jeepTint, aColor, 0.06);
+
+  float flightLight = mix(mix(birdLight, starLight, uStars), jeepLight, uJeeps);
+  vec3 flightTint = mix(mix(birdTint, starTint, uStars), jeepTint, uJeeps);
   vFlightColor = flightTint * flightLight * (0.76 + 0.3 * facing);
   vFlightAlpha = vis * (1.0 - smoothstep(0.78, 0.93, flyT));
   vFlap = flap;
@@ -235,6 +261,7 @@ precision highp float;
 
 uniform sampler2D uAtlas;
 uniform float uStars;
+uniform float uJeeps;
 
 varying vec2 vUv;
 varying vec3 vWordColor;
@@ -288,14 +315,58 @@ float sdSparkle(vec2 p) {
   return d;
 }
 
+float sdRoundBox(vec2 p, vec2 b, float r) {
+  vec2 d = abs(p) - b + r;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+/** Boxy little jeep in side profile, wheels down, nose toward +x. */
+float sdJeep(vec2 p) {
+  // Body tub, flat hood and upright grille.
+  float d = sdRoundBox(p - vec2(-0.02, -0.08), vec2(0.62, 0.145), 0.055);
+  d = min(d, sdRoundBox(p - vec2(0.41, 0.095), vec2(0.25, 0.115), 0.045));
+  d = min(d, sdRoundBox(p - vec2(0.675, 0.015), vec2(0.035, 0.15), 0.025));
+  // Bumpers front and rear.
+  d = min(d, sdRoundBox(p - vec2(0.73, -0.2), vec2(0.055, 0.03), 0.02));
+  d = min(d, sdRoundBox(p - vec2(-0.71, -0.2), vec2(0.05, 0.03), 0.02));
+  // Fenders over both wheels.
+  d = min(d, sdRoundBox(p - vec2(0.44, -0.11), vec2(0.22, 0.07), 0.055));
+  d = min(d, sdRoundBox(p - vec2(-0.4, -0.11), vec2(0.24, 0.07), 0.055));
+  // Slanted windshield and open roll-bar frame.
+  d = min(d, sdTaper(p, vec2(0.17, 0.16), vec2(0.055, 0.47), 0.036, 0.03));
+  d = min(d, sdTaper(p, vec2(-0.36, 0.0), vec2(-0.36, 0.43), 0.032, 0.032));
+  d = min(d, sdTaper(p, vec2(-0.36, 0.43), vec2(0.055, 0.44), 0.028, 0.028));
+  // Spare wheel bolted to the tail.
+  float spare = length(p - vec2(-0.69, 0.09));
+  d = min(d, max(spare - 0.155, -(spare - 0.06)));
+  d = min(d, spare - 0.032);
+  // Two wheels with hollow rims and hub caps.
+  vec2 wr = vec2(-0.4, -0.36);
+  vec2 wf = vec2(0.44, -0.36);
+  float wrD = length(p - wr);
+  float wfD = length(p - wf);
+  float wheels = min(wrD, wfD);
+  d = min(d, max(wheels - 0.255, -(wheels - 0.088)));
+  d = min(d, wheels - 0.042);
+  return d;
+}
+
 void main() {
   // Single-channel alpha atlas (R8): the glyph coverage lives in the red channel.
   float glyph = texture2D(uAtlas, vUv).r;
   float wordA = glyph * vWordAlpha;
 
   float flightShape = 0.0;
+  vec3 flightCol = vFlightColor;
   if (vFlightAlpha > 0.002) {
-    if (uStars > 0.5) {
+    if (uJeeps > 0.5) {
+      float d = sdJeep(vQuad);
+      flightShape = smoothstep(0.032, -0.032, d);
+      // Warm headlamp at the grille and a tiny red tail lamp.
+      float lamp = smoothstep(0.13, 0.02, length(vQuad - vec2(0.66, 0.1)));
+      float tail = smoothstep(0.085, 0.015, length(vQuad - vec2(-0.62, -0.1)));
+      flightCol += vec3(1.0, 0.86, 0.55) * lamp * 0.8 + vec3(1.0, 0.22, 0.12) * tail * 0.4;
+    } else if (uStars > 0.5) {
       float d = sdSparkle(vQuad);
       float body = smoothstep(0.035, -0.035, d);
       // A soft halo around the sparkle so small stars still feel luminous.
@@ -311,7 +382,7 @@ void main() {
   float alpha = wordA + flightA;
   if (alpha < 0.035) discard;
 
-  vec3 col = (vWordColor * wordA + vFlightColor * flightA) / max(alpha, 0.0001);
+  vec3 col = (vWordColor * wordA + flightCol * flightA) / max(alpha, 0.0001);
   // HDR linear output. Bloom and ACES tone mapping are applied by the composer.
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }

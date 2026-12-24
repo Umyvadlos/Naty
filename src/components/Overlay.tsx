@@ -54,6 +54,20 @@ function StarIcon() {
   );
 }
 
+function JeepIcon() {
+  return (
+    <svg className="flight-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M1.4 9.6h1.3a1.6 1.6 0 0 1 3.1 0h4.3a1.6 1.6 0 0 1 3.1 0h1.2V7.4l-1.5-.5-1-2H5.2L3.8 7H1.4Z"
+        fill="currentColor"
+      />
+      <circle cx="3.9" cy="9.8" r="1.35" fill="currentColor" stroke="#160c11" strokeWidth="0.55" />
+      <circle cx="11.9" cy="9.8" r="1.35" fill="currentColor" stroke="#160c11" strokeWidth="0.55" />
+      <path d="M6.4 5.3h3.1" stroke="#160c11" strokeWidth="0.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 interface ControlsProps {
   viewMode: ViewMode;
   onToggleView: () => void;
@@ -118,9 +132,10 @@ interface FlightSwitchProps {
 const FLIGHT_OPTIONS: { id: FlightMode; label: string; hint: string }[] = [
   { id: 'birds', label: 'Birds', hint: 'Birds carry the words into the bloom' },
   { id: 'stars', label: 'Stars', hint: 'Stars carry the words into the bloom' },
+  { id: 'jeeps', label: 'Jeeps', hint: 'Little jeeps drive the words into the bloom' },
 ];
 
-/** Choose whether flocks of birds or drifting stars assemble the flower. */
+/** Choose what carries the words into the bloom: birds, stars or little jeeps. */
 export function FlightSwitch({ flightMode, onChange }: FlightSwitchProps) {
   return (
     <div className="flight-switch" role="group" aria-label="Choose what carries the words into the bloom">
@@ -136,7 +151,7 @@ export function FlightSwitch({ flightMode, onChange }: FlightSwitchProps) {
             aria-label={option.hint}
             title={option.hint}
           >
-            {option.id === 'birds' ? <BirdIcon /> : <StarIcon />}
+            {option.id === 'birds' ? <BirdIcon /> : option.id === 'stars' ? <StarIcon /> : <JeepIcon />}
             <span className="flight-label">{option.label}</span>
           </button>
         );

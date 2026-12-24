@@ -190,6 +190,7 @@ export function Experience({
           uEmergeTime: { value: -1 },
           uDetachLive: { value: 0 },
           uStars: { value: flightMode === 'stars' ? 1 : 0 },
+          uJeeps: { value: flightMode === 'jeeps' ? 1 : 0 },
         },
         vertexShader: wordVertexShader,
         fragmentShader: wordFragmentShader,
@@ -209,6 +210,7 @@ export function Experience({
 
   useEffect(() => {
     material.uniforms.uStars.value = flightMode === 'stars' ? 1 : 0;
+    material.uniforms.uJeeps.value = flightMode === 'jeeps' ? 1 : 0;
   }, [flightMode, material]);
 
   // Replay: wind the whole timeline back to zero. The CameraRig watches replayToken too.
@@ -242,7 +244,7 @@ export function Experience({
     const u = material.uniforms;
     u.uTime.value = elapsed;
     u.uEmergeTime.value = elapsed - 0.2;
-    // Birds or stars appear, circle, and sweep into the blooms over ~6 seconds.
+    // Birds, stars or jeeps appear, circle, and sweep into the blooms over ~6 seconds.
     u.uAssemble.value = clamp01((elapsed - 1.1) / 6.2);
     u.uDetachLive.value = smoothstep(8.0, 9.6, elapsed);
   });

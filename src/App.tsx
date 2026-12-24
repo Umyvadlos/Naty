@@ -16,7 +16,8 @@ function readInitialSpecies(): SpeciesId {
 
 function readInitialFlight(): FlightMode {
   if (typeof window === 'undefined') return 'birds';
-  return new URLSearchParams(window.location.search).get('flight') === 'stars' ? 'stars' : 'birds';
+  const raw = new URLSearchParams(window.location.search).get('flight');
+  return raw === 'stars' || raw === 'jeeps' ? raw : 'birds';
 }
 
 export default function App() {
@@ -94,8 +95,8 @@ export default function App() {
       setFlightMode(next);
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
-        if (next === 'stars') url.searchParams.set('flight', 'stars');
-        else url.searchParams.delete('flight');
+        if (next === 'birds') url.searchParams.delete('flight');
+        else url.searchParams.set('flight', next);
         window.history.replaceState(null, '', url);
       }
       // Replay so the chosen carriers are immediately shown weaving the bloom.
